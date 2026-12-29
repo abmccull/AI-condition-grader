@@ -1,0 +1,4 @@
+# Runtime dependencies for the Chalice API live in the repository root
+# requirements.txt so local development, tests, and CI share one pin set.
+-r ../requirements.txt
+chalice>=1.31,<2

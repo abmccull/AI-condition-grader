@@ -2,28 +2,29 @@
 Train convolutional neural network based on trading card images
 """
 
-import seaborn as sns
 import copy
-import boto3
-from scipy.stats import spearmanr
-import random
 import csv
-from sklearn.model_selection import train_test_split
-import copy
-import time
-import numpy as np
 import os
-import pickle 
-import torch
-from torchvision import transforms
-import torchvision.models as models
-from torch.utils import data 
+import pickle
+import random
+import time
+
+import boto3
 import matplotlib.pyplot as plt
-from PIL import Image
-from sklearn.metrics import f1_score
-from scipy.stats import pearsonr
+import numpy as np
+import seaborn as sns
+import torch
+import torch.nn as nn
+import torchvision.models as models
 from flashtorch.saliency import Backprop
-from scipy.ndimage.filters import gaussian_filter
+from PIL import Image
+from scipy.ndimage import gaussian_filter
+from scipy.stats import pearsonr, spearmanr
+from sklearn.metrics import f1_score
+from sklearn.model_selection import train_test_split
+from torch.utils import data
+from torchvision import transforms
+
 
 def split_train_test(test_size = 0.1):
     """
@@ -93,7 +94,7 @@ def split_train_test(test_size = 0.1):
 
             # validate image.
             full_p = os.path.join("..", "data", "imgs", p)
-            img = Image.open(full_p)
+            img = Image.open(full_p).convert("RGB")
             img = np.array(img)
             assert img.shape[2] == 3
             
@@ -102,7 +103,7 @@ def split_train_test(test_size = 0.1):
 
         except Exception as e:
         
-            print("Skip bad image {}".format(p))
+            print(f"Skip bad image {p}")
             print(e)
 
     # Train/test split.
@@ -120,7 +121,7 @@ def split_train_test(test_size = 0.1):
     of_p = os.path.join(partition_p, "partition.p")
     with open(of_p, "wb") as of:
         pickle.dump(partition, of)
-    print("wrote {}".format(of_p))
+    print(f"wrote {of_p}")
 
     """
     Create labels dictionary.
@@ -139,7 +140,10 @@ def split_train_test(test_size = 0.1):
     for p in img_ps:
 
         # Extract label.
-        str_lbl = p.split("_")[-1].lstrip("condition").rstrip(".jpg")
+        raw_lbl = p.split("_")[-1]
+        if raw_lbl.endswith(".jpg"):
+            raw_lbl = raw_lbl[: -len(".jpg")]
+        str_lbl = raw_lbl[len("condition") :] if raw_lbl.startswith("condition") else raw_lbl
         int_lbl = lbl_to_idx[str_lbl]
         
         # Add to dictionary.
@@ -149,7 +153,7 @@ def split_train_test(test_size = 0.1):
     of_p = os.path.join(partition_p, "labels.p")
     with open(of_p, "wb") as of:
         pickle.dump(fname_to_lbl, of)
-    print("wrote {}".format(of_p))
+    print(f"wrote {of_p}")
 
 
 class Dataset(data.Dataset):
@@ -195,7 +199,7 @@ class Dataset(data.Dataset):
     def download_from_s3(self, remote_fname):
         # download fname from s3 as ../data/ml_images/{REMOTE FNAME}
         local_fname = os.path.join("..", "data", "ml_images", remote_fname)
-        print("download {}".format(remote_fname))
+        print(f"download {remote_fname}")
 
         # download image from S3 as "img.jpg"
         resp = self.s3_resource.Object(
@@ -220,8 +224,8 @@ class Dataset(data.Dataset):
         """
 
         # Load image and reshape to (3, 255, 255)
-        img = Image.open(img_p)
-        img = img.resize((255, 255), Image.ANTIALIAS)
+        img = Image.open(img_p).convert("RGB")
+        img = img.resize((255, 255), Image.Resampling.LANCZOS)
 
         # optionally rotate.
         if apply_rotations:
@@ -399,7 +403,7 @@ def train_model(model, dataloaders, criterion, optimizer, num_epochs=25, is_ince
     w.writerow(header)
 
     for epoch in range(num_epochs):
-        print('Epoch {}/{}'.format(epoch, num_epochs - 1))
+        print(f'Epoch {epoch}/{num_epochs - 1}')
         print('-' * 10)
 
         # Each epoch has a training and validation phase
@@ -461,23 +465,23 @@ def train_model(model, dataloaders, criterion, optimizer, num_epochs=25, is_ince
                     correct = float(torch.sum(preds == labels.data))
                     incorrect = float(torch.sum(preds != labels.data))
                     perc_correct = 100 * correct / (correct + incorrect)
-                    msg = """
-                    epoch {} batch {} : percent correct={:.4f} F={:.4f}
-                    """.format(epoch, batch_num, perc_correct, F)
+                    msg = f"""
+                    epoch {epoch} batch {batch_num} : percent correct={perc_correct:.4f} F={F:.4f}
+                    """
                     print(msg)
                     print(preds)
                     print(labels.data)
 
                     # rank correlation of predicted, actual.
                     rho, p = spearmanr(preds.numpy(), labels.data.numpy())
-                    print("correlation of pred, actual: rho = {:.4f}".format(rho))
+                    print(f"correlation of pred, actual: rho = {rho:.4f}")
 
             epoch_loss = running_loss / len(dataloaders[phase].dataset)
             epoch_acc = running_corrects.double() / len(dataloaders[phase].dataset)
             epoch_F = f1_score(ypreds, ytrues, average="micro")
             epoch_R = pearsonr(ypreds, ytrues)[0]
 
-            print('{} Loss: {:.4f} Acc: {:.4f}'.format(phase, epoch_loss, epoch_acc))
+            print(f'{phase} Loss: {epoch_loss:.4f} Acc: {epoch_acc:.4f}')
 
             # deep copy the model
             if phase == 'val' and epoch_acc > best_acc:
@@ -495,17 +499,17 @@ def train_model(model, dataloaders, criterion, optimizer, num_epochs=25, is_ince
         of_p = os.path.join("..", "models", "latest_model.p")
         with open(of_p, "wb") as of:
             pickle.dump(model, of)
-        print("wrote {}".format(of_p))
+        print(f"wrote {of_p}")
 
 
     time_elapsed = time.time() - since
-    print('Training complete in {:.0f}m {:.0f}s'.format(time_elapsed // 60, time_elapsed % 60))
-    print('Best val Acc: {:4f}'.format(best_acc))
+    print(f'Training complete in {time_elapsed // 60:.0f}m {time_elapsed % 60:.0f}s')
+    print(f'Best val Acc: {best_acc:4f}')
 
     # close output file.
     of.flush()
     of.close()
-    print("wrote {}".format(acc_of_p))
+    print(f"wrote {acc_of_p}")
 
     # load best model weights
     model.load_state_dict(best_model_wts)
@@ -526,7 +530,7 @@ def train_CNN_model(num_classes=5, load_latest_model=False):
 
     # Use CUDA if available.
     use_cuda = torch.cuda.is_available()
-    print("check if CUDA can be used -> {}".format(use_cuda))
+    print(f"check if CUDA can be used -> {use_cuda}")
     device = torch.device("cuda:0" if use_cuda else "cpu")
 
     # Define transformations of the images.
@@ -598,13 +602,13 @@ def train_CNN_model(num_classes=5, load_latest_model=False):
     of_p = os.path.join("..", "models", "best_model.p")
     with open(of_p, "wb") as of:
         pickle.dump(model, of)
-    print("wrote {}".format(of_p))
+    print(f"wrote {of_p}")
 
     # Pickle history of best performing model.
     of_p = os.path.join("..", "models", "history.p")
     with open(of_p, "wb") as of:
         pickle.dump(history, of)
-    print("wrote {}".format(of_p))
+    print(f"wrote {of_p}")
 
 
 def load_and_preprocess_img(img_p):
@@ -624,8 +628,8 @@ def load_and_preprocess_img(img_p):
     """
 
     # Load image and reshape to (3, 255, 255)
-    img = Image.open(img_p)
-    img = img.resize((255, 255), Image.ANTIALIAS)
+    img = Image.open(img_p).convert("RGB")
+    img = img.resize((255, 255), Image.Resampling.LANCZOS)
 
     # Cast to torch tensor.
     X = np.array(img) # (255, 255, 3) numpy

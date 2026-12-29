@@ -1,5 +1,15 @@
 import os
+import sys
+from pathlib import Path
+
 import pandas as pd
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mintcondition.experiment import rating_change_direction
+
 
 def calculate_percent_ask_to_see_machine_score():
     """ calculate % of people who ask to see machine score """
@@ -23,7 +33,7 @@ def calculate_percent_ask_to_see_machine_score():
 
     # Average and report percent yes.
     perc_yes = 100 *n_yes / (n_yes + n_no)
-    msg = "Percent want to see machine score : {:.2f}%".format(perc_yes)
+    msg = f"Percent want to see machine score : {perc_yes:.2f}%"
     print(msg)
 
 def calculate_rerating_scores():
@@ -52,46 +62,36 @@ def calculate_rerating_scores():
     change_away_from_machine = 0 # num changed away ...
 
     for initial_cname, new_cname, machine_rating in zip(
-                initial_cnames, new_cnames, machine_ratings):
+        initial_cnames, new_cnames, machine_ratings, strict=True
+    ):
 
         initial_ratings = df[initial_cname].values # (n_participants, 1)
         new_ratings = df[new_cname].values # (n_participants, 1)
 
-        for init, new in zip(initial_ratings, new_ratings):
+        for init, new in zip(initial_ratings, new_ratings, strict=True):
 
             # Ignore cases where the initial rating was corrct, which
             # imply no opportunity for change.
             if init == machine_rating:
                 continue
 
-            # Check if changed rating at all.
-            changed = int(init != new)
-            changed_yes += changed
-            changed_no += (1 - changed)
-
-            # If changed rating, check if changed towards or away from machine
-            # rating.
-            if changed:
-
-                old_diff = abs(init - machine_rating)
-                new_diff = abs(new - machine_rating)
-
-                if new_diff < old_diff: 
+            direction = rating_change_direction(init, new, machine_rating)
+            if direction == "unchanged":
+                changed_no += 1
+            else:
+                changed_yes += 1
+                if direction == "toward":
                     change_towards_machine += 1
-
-                elif old_diff < new_diff:
-                    change_towards_machine += 1
-
-                else: # Could be equal, e.g. 
-                    pass
+                elif direction == "away":
+                    change_away_from_machine += 1
 
     # Summarize results.
     perc_change = 100 *changed_yes / (changed_yes + changed_no)
     perc_towards_machine = 100 * change_towards_machine / (change_towards_machine + change_away_from_machine)
-    msg = """
-    Percent change rating based on machine : {:.2f}%,
-    Percent change rating towards (rather than away) from machine: {:.2f}%
-    """.format(perc_change, perc_towards_machine)
+    msg = f"""
+    Percent change rating based on machine : {perc_change:.2f}%,
+    Percent change rating towards (rather than away) from machine: {perc_towards_machine:.2f}%
+    """
 
     print(msg)
     print(change_towards_machine, change_away_from_machine)

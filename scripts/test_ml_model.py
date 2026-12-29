@@ -2,30 +2,28 @@
 Test convolutional neural network based on trading card images
 """
 
-import seaborn as sns
 import copy
-import boto3
-from scipy.stats import spearmanr
-import random
 import csv
-from sklearn.model_selection import train_test_split
-import copy
-import time
-import numpy as np
 import os
-import pickle 
-import torch
-from torchvision import transforms
-import torchvision.models as models
-from torch.utils import data 
+import pickle
+import random
+import time
+
+import boto3
 import matplotlib.pyplot as plt
-from PIL import Image
-from sklearn.metrics import f1_score
-from scipy.stats import pearsonr
+import numpy as np
+import seaborn as sns
+import torch
+import torchvision.models as models
 from flashtorch.saliency import Backprop
-from scipy.ndimage.filters import gaussian_filter
+from PIL import Image
+from scipy.ndimage import gaussian_filter
+from scipy.stats import pearsonr, spearmanr
 from sklearn.metrics import confusion_matrix, f1_score
-from scipy.stats import pearsonr
+from sklearn.model_selection import train_test_split
+from torch.utils import data
+from torchvision import transforms
+
 
 def load_and_preprocess_img(img_p):
     """
@@ -37,8 +35,8 @@ def load_and_preprocess_img(img_p):
     """
 
     # Load image and resize to (255, 255)
-    img = Image.open(img_p)
-    img = img.resize((255, 255), Image.ANTIALIAS)
+    img = Image.open(img_p).convert("RGB")
+    img = img.resize((255, 255), Image.Resampling.LANCZOS)
 
     # Cast to torch tensor of shape (3, 255, 255)
     X = np.array(img)
@@ -64,13 +62,13 @@ def test_model():
 
     # Load model.
     model_p = os.path.join("..", "models", "resnet_62_acc_torchsave.p")
-    print("load {}".format(model_p))
+    print(f"load {model_p}")
     model = torch.load(model_p, map_location = torch.device("cpu"))
 
     # Load partition and labels.
     partition_p = os.path.join("..", "data", "partition", "partition.p")
     labels_p = os.path.join("..", "data", "partition", "labels.p")
-    print("load {} and {}".format(partition_p, labels_p))
+    print(f"load {partition_p} and {labels_p}")
     partition = pickle.load(open(partition_p, "rb"))
     labels = pickle.load(open(labels_p, "rb"))
 
@@ -88,7 +86,7 @@ def test_model():
             if idx % 100 == 0:
 
                 # print progress.
-                print("{}/{} : {}".format(idx, n_test, fname))
+                print(f"{idx}/{n_test} : {fname}")
 
             # counter (longer...less frequent)
             if idx % 500 == 0:
@@ -96,11 +94,11 @@ def test_model():
 
                 # f score.
                 f = f1_score(ytrue_, ypred_, average="micro")
-                print("F1 = {:.2f}".format(f))
+                print(f"F1 = {f:.2f}")
 
                 # r score.
                 r, p = pearsonr(ytrue_, ypred_)
-                print("r = {:.2f}".format(r))
+                print(f"r = {r:.2f}")
 
                 # confusion matrix.
                 cm = confusion_matrix(ytrue_, ypred_)
@@ -125,11 +123,11 @@ def test_model():
 
     # f score.
     f = f1_score(ytrue_, ypred_, average="micro")
-    print("F1 = {:.2f}".format(f))
+    print(f"F1 = {f:.2f}")
 
     # pearson r.
     r, p = pearsonr(ytrue_, ypred_)
-    print("r = {:.2f}".format(r))
+    print(f"r = {r:.2f}")
 
     # confusion matrix.
     cm = confusion_matrix(ytrue_, ypred_)

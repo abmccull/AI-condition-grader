@@ -2,14 +2,16 @@
 Score human accuracy classifying images --- Experiment 1
 (Accuracy with insight fellows).
 """
-import pandas as pd
-import os
-import numpy as np
 import itertools
-import matplotlib.pyplot as plt
-import seaborn as sns
+import os
+
 import bootstrapped.bootstrap as bs
 import bootstrapped.stats_functions as bs_stats
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+
 
 def get_bootstrapped_ci(arr, n_bootstraps=1000):
     """ 
@@ -57,13 +59,13 @@ def get_M_human_acc():
 
     # Get M accuracy.
     M_acc = np.mean(human_accuracies)
-    print("M human acc = {:.4f} percent".format(M_acc))
+    print(f"M human acc = {M_acc:.4f} percent")
 
     # Get Boostrapped 95% CI for accuracy.
     lower, upper = get_bootstrapped_ci(human_accuracies)
     half_ci = abs(upper-lower)/2
-    print("95% CI for humans: lower {} upper {}".format(lower, upper))
-    print("Half CI = {}".format(half_ci))
+    print(f"95% CI for humans: lower {lower} upper {upper}")
+    print(f"Half CI = {half_ci}")
 
 def get_human_percent_agreement():
     """
@@ -110,13 +112,13 @@ def get_human_percent_agreement():
 
     # Output mean interrater agreement to shell.
     M_agreement = np.mean(percent_agreements)
-    msg = "M percent agreement = {:.4f}".format(M_agreement)
+    msg = f"M percent agreement = {M_agreement:.4f}"
     print(msg)
 
     # Output CI on agreements.
     lower, upper = get_bootstrapped_ci(percent_agreements)
     half_ci = 0.5 * abs(upper-lower)
-    msg = "CI for agreement: upper {} lower {} half {}".format(upper, lower, half_ci)
+    msg = f"CI for agreement: upper {upper} lower {lower} half {half_ci}"
     print(msg)
 
 def plot_humans_vs_machine():
@@ -144,7 +146,7 @@ def plot_humans_vs_machine():
     plt.ylabel("Percent Accuracy")
 
     for file_extension in ["png", "svg"]:
-        fig_p = os.path.join("..", "results", "human_vs_machine_accuracy.{}".format(file_extension))
+        fig_p = os.path.join("..", "results", f"human_vs_machine_accuracy.{file_extension}")
         plt.tight_layout()
         plt.savefig(fig_p, figsize=figsize)
 
@@ -156,7 +158,7 @@ def plot_humans_vs_machine():
     plt.ylabel("Percent Agreement")
 
     for file_extension in ["png", "svg"]:
-        fig_p = os.path.join("..", "results", "human_vs_machine_agreement.{}".format(file_extension))
+        fig_p = os.path.join("..", "results", f"human_vs_machine_agreement.{file_extension}")
         plt.tight_layout()
         plt.savefig(fig_p, figsize=figsize)
 
@@ -189,7 +191,7 @@ def plot_humans_vs_machine():
     plt.ylabel("Wang AI Grade")
 
     for file_extension in ["png", "svg"]:
-        fig_p = os.path.join("..", "results", "want_ai_grade.{}".format(file_extension))
+        fig_p = os.path.join("..", "results", f"want_ai_grade.{file_extension}")
         plt.tight_layout()
         plt.savefig(fig_p, figsize=figsize)
 

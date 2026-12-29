@@ -1,11 +1,10 @@
-/* SQL to create log results of nightly cron job */
-create table if not exists cron (
-	card_id serial primary key,
-    url varchar,
-    grade integer,
-    title varchar,
-    price numeric,
-    confidence numeric,
-    access_date_utc numeric
+/* SQL to create the nightly cron results table if it does not exist. */
+CREATE TABLE IF NOT EXISTS cron (
+    card_id INTEGER PRIMARY KEY,
+    url TEXT,
+    grade INTEGER,
+    title TEXT,
+    price REAL,
+    confidence REAL,
+    access_date_utc REAL
 );
-
