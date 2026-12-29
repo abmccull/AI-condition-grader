@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mintcondition"
+version = "0.2.0"
+description = "Automatic sports trading card grading helpers"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.26",
+  "pillow>=10.4",
+  "torch>=2.2",
+  "torchvision>=0.17",
+  "scipy>=1.11",
+]
+
+[tool.setuptools.packages.find]
+include = ["mintcondition*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["mintcondition", "tests", "front_end", "api", "cron", "scripts"]
+extend-exclude = ["notes", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/train_ml_model.py" = ["F401", "F841"]
+"scripts/test_ml_model.py" = ["F401", "F841"]
+"scripts/score_humans_exp1.py" = ["F401"]
+"front_end/MintCondition.py" = ["E402"]
+"cron/cron.py" = ["E402"]
+"api/app.py" = ["E402"]
+"scripts/download_ebay.py" = ["E402"]
+"scripts/score_humans_exp2.py" = ["E402"]
+"scripts/score_human_exp2.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+pretty = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+files = ["mintcondition", "tests"]
+
+[tool.coverage.run]
+source = ["mintcondition"]
+omit = ["tests/*"]

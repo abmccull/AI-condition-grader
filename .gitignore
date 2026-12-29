@@ -1,0 +1,26 @@
+# Local environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Local secrets and model artifacts (do not commit)
+.env
+.env.*
+models/
+data/
+front_end/log.local.sql
+front_end/log.local.sql-journal
+
+# Editor swap files
+*.swp
+*.swo
+*~

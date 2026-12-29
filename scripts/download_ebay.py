@@ -1,12 +1,20 @@
-from ebaysdk.finding import Connection
-import json 
+import json
+import os
 import pickle
-import requests 
-import time 
-from PIL import Image
-import os 
+import sys
+import time
+from pathlib import Path
+
 import numpy as np
-import matplotlib.pyplot as plt
+import requests
+from ebaysdk.finding import Connection
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mintcondition.crop import crop_label_from_top
 
 """
 Download a dataset of expert-graded cards from the Ebay API.
@@ -36,9 +44,7 @@ def find_cards():
     """
 
     # Connect to Ebay API. TODO: add your own API keys.
-    client_id = "" # TODO add your own API key.
-    dev_id = "" # TODO add your own API key.
-    client_secret = "" # TODO add your own API key
+    client_id = ""  # TODO: add your own eBay App ID. Never commit real keys.
     api = Connection(appid=client_id, config_file=None)
 
     # Downlaod Pages of Ebay API data for each grade.
@@ -52,7 +58,7 @@ def find_cards():
             # note that some items do not have large enough images available ("PictureURLLarge") and are ignored.
             params = {
              "categoryName": "Baseball Cards",
-             "keywords" : "psa {}".format(grade),
+             "keywords" : f"psa {grade}",
              "paginationInput" : 
                     {
                         "entriesPerPage" : 100, # max 100.
@@ -64,7 +70,7 @@ def find_cards():
             j = response.json()
 
             # save
-            of_p = "psa_grade_{}_page_{}.pkl".format(grade, page_num)
+            of_p = f"psa_grade_{grade}_page_{page_num}.pkl"
             of_p = os.path.join("page_jsons", of_p)
             print(of_p)
             with open(of_p, "wb") as of:
@@ -87,10 +93,10 @@ def download_images():
 
     # Iterate over json files containing lists of Ebay items, from find_images() method.
     for page_num in range(1, 100):
-        for grade in raneg(1, 11)
+        for grade in range(1, 11):
 
             # Load appropriate json file.
-            in_p = "page_jsons/psa_grade_{}_page_{}.pkl".format(grade, page_num)
+            in_p = f"page_jsons/psa_grade_{grade}_page_{page_num}.pkl"
             j = pickle.load(open(in_p, "rb"))
             j = json.loads(j)
             print(j.keys())
@@ -107,7 +113,7 @@ def download_images():
                     url = item["pictureURLLarge"]
 
                     # Download image.
-                    of_p = "imgs/grade_{}_page_{}_id_{}.jpg".format(grade, page_num, idx)
+                    of_p = f"imgs/grade_{grade}_page_{page_num}_id_{idx}.jpg"
                     res = requests.get(url).content
                     print(of_p)
 
@@ -159,7 +165,7 @@ def auto_crop_images():
             # Counter.
             counter += 1
             if counter % 100 == 0:
-                print("{}/{}".format(counter, n))
+                print(f"{counter}/{n}")
 
             # Get grade, and skip if not a legal grade.
             grade = fname.split("_")[1]
@@ -169,13 +175,10 @@ def auto_crop_images():
 
             # Load image as numpy array.
             p = os.path.join("imgs", fname)
-            img = Image.open(p)
+            img = Image.open(p).convert("RGB")
             img = np.array(img)
 
-            # Crop, removing top 1/3.
-            width, height, channels = img.shape
-            new_top = int(height/3)
-            cropped = img[new_top:, :, :]
+            cropped = crop_label_from_top(img)
 
             of_p = os.path.join("cropped_imgs", fname)
             PIL_img = Image.fromarray(cropped)
@@ -186,7 +189,7 @@ def auto_crop_images():
             print(e)
 
 if __name__ == "__main__":
-
-    #find_cards()
-    #download_images()
-    #auto_crop_images()
+    # find_cards()
+    # download_images()
+    # auto_crop_images()
+    pass

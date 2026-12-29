@@ -1,12 +1,14 @@
 import os
-import pandas as pd
+
 import matplotlib.pyplot as plt
+import pandas as pd
+
 
 def plot_learning_curve():
 
     # Load data.
     data_p = os.path.join("..", "data", "model_accuracy.csv")
-    print("read {}".format(data_p))
+    print(f"read {data_p}")
     df = pd.read_csv(data_p)
 
     # Plot train, test data.

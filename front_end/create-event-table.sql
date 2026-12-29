@@ -1,9 +1,8 @@
-/* SQL to create log files, if they do not exist */
-create table if not exists event (
-	event_id serial primary key,
-	time_utc numeric not null,
-	upload_format varchar,
-	ebay_url varchar,
-	grade_assigned varchar /* e.g. "Execellent (PSA 5)" */ 
+/* SQL to create the event log table if it does not exist. SQLite uses INTEGER PRIMARY KEY. */
+CREATE TABLE IF NOT EXISTS event (
+    event_id INTEGER PRIMARY KEY,
+    time_utc REAL NOT NULL,
+    upload_format TEXT,
+    ebay_url TEXT,
+    grade_assigned TEXT /* e.g. "Excellent (PSA 5)" */
 );
-

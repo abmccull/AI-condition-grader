@@ -1,424 +1,214 @@
-import re
-import streamlit
-from PIL import Image
-import numpy as np
-import os
-import pickle
-import torch 
-from scipy.special import softmax
-from scipy.ndimage import gaussian_filter
-from flashtorch.saliency import Backprop
-import seaborn as sns
-import matplotlib.pyplot as plt
-from torchvision import models, transforms
-import cv2 
-import requests 
-import bs4
-from ebaysdk.finding import Connection
-from io import BytesIO
-import sqlite3
-import time 
+"""Streamlit front end for Mint Condition card grading."""
+
+from __future__ import annotations
+
 import sys
+import time
+from io import BytesIO
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import seaborn as sns
+import streamlit as st
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from mintcondition.ebay import download_listing_image
+from mintcondition.http import UnsafeURLError
+from mintcondition.logging_db import connect, init_frontend_log, log_error, log_event
+from mintcondition.model import ModelNotFoundError, load_model
+from mintcondition.predict import predict_image
+from mintcondition.preprocess import load_rgb_image
+from mintcondition.saliency import get_saliency_map
+
+FRONTEND_DIR = Path(__file__).resolve().parent
+# Write new events to a gitignored local database so the committed historical
+# log.sql file is left unchanged.
+LOG_PATH = FRONTEND_DIR / "log.local.sql"
+DEMO_CARDS_DIR = FRONTEND_DIR / "cropped_demo_cards"
+FILE_TYPES = ["png", "jpg", "jpeg"]
 
 
-######################
-## Logging ##########
-#####################
-
-# Connect to SQL database, for logging.
-# This will create the database file if it does not exist.
-log_p = "log.sql"
-conn = sqlite3.connect(log_p)
-cursor = conn.cursor()
-
-# If they do not already exist, create two log tables: event and error.
-# Note that the tables will not be over-written if they already exist.
-for sql_fname in ["create-error-table.sql", "create-event-table.sql"]:
-    sql_command = open(sql_fname, "r").read()
-    cursor.execute(sql_command)
+@st.cache_resource(show_spinner="Loading grading model...")
+def get_model():
+    return load_model()
 
 
-####################
-## Helper functions #
-####################
-
-def preload_ml_model():
-    """
-    helper function to preload ML model.
-
-    returns:
-    ---------
-    model (torch model object)
-
-    Note that the model is serialized, as a "state dict", using
-    Python 2.7. Thus special flags need to be used to un-serialize
-    the model in Python 3.
-    """
-
-    # Load model.
-    model_p = os.path.join("..", "models", "resnet_62_acc_5_class_torchsave.p")
-    #model_p = os.path.join("..", "models", "10class_58_acc.p")
-    #model_p = os.path.join("..", "models", "10class_74_acc.p")
-    #model_p = os.path.join("..", "models", "10class_45_acc_torchsave.p")
-    model = torch.load(model_p, 
-                       map_location = torch.device("cpu")
-            )
-
-    return model
+def get_log_connection():
+    conn = connect(LOG_PATH)
+    init_frontend_log(conn)
+    return conn
 
 
-def load_and_preprocess_img(img_p):
-    """
-    img_p (str) path to image
-    
-    returns
-    -------
-    X (torch tensor)
-    """
-
-    # Load image and resize to (255, 255)
-    img = Image.open(img_p)
-    img = img.resize((255, 255), Image.ANTIALIAS)
-
-    # Cast to torch tensor of shape (3, 255, 255)
-    X = np.array(img)
-    assert X.shape == (255, 255, 3)
-    X = X.transpose(2, 0, 1) # (3, 255, 255)
-    X = torch.from_numpy(X).float() # (3, 255, 255) torch.
-
-    # Normalize.
-    normalize = transforms.Normalize(
-        mean = [0.485, 0.456, 0.406],
-        std = [0.229, 0.224, 0.225]
-    )
-    X = normalize(X)
-
-    # Stack into minibatch of 1 images.
-    X = torch.stack([X]*1) # (64, 3, 255, 255)
-
-    return X
-
-
-def get_saliency_map(model, img_p, ypred):
-    """
-    Return saliency map over the image : shape (255, 255)
-
-    Parameters
-    ----------
-    model (PyTorch model object)
-    img_p (str) path to image
-    ypred (int) 0-4. Used to control saliency map
-
-    Returns
-    -----------
-    img_np : img as (255, 255, 3) numpy array
-    saliency_map_np : saliency map as (255, 255) numpy array
-
-    TODO:
-    Examine this code more closely. At the moment, saliency maps
-    don't change much across classes. I think a different saliency
-    mapping technique is needed. The Guided=True flag may be possiblw
-    but at the moment causes NaN errors.
-
-    """
-
-    # Load and preprocess image: (1, 3, 255, 255) torch tensor.
-    X = load_and_preprocess_img(img_p)
-
-    # Require gradient.
-    X.requires_grad_() # This is critical to actually get gradients.
-
-    # Get gradient using flashtorch.
-    with torch.set_grad_enabled(True):
-        backprop = Backprop(model)
-        gradients = backprop.calculate_gradients(input_= X, 
-                target_class = ypred,
-                take_max = True, 
-                guided = False) # (1, 255, 255)
-
-    # Cast image and saliency maps to numpy arrays.
-    X = X.detach()
-    img_np = X.numpy()[0] # (3, 255, 255)
-    img_np = img_np.transpose(1, 2, 0) # (255, 255, 3)
-    saliency_map_np = gradients[0].numpy()
-    #saliency_map_np = np.absolute(saliency_map_np) # absolute value   
-    # Smooth heatmap.
-    saliency_map_np = gaussian_filter(saliency_map_np, sigma=10)
-
-    return img_np, saliency_map_np
-
-
-def predict(model, img_p):
-    """ predict image label """
-
-    # Load image as torch tensor of shape (64, 3, 255, 255).
-    X = load_and_preprocess_img(img_p) # (64, 3, 255, 255)
-        
-    # Predict integer label. (ypred_int)
-    # Also save confidence.
-    with torch.set_grad_enabled(False):
-        pred_logits = model(X).numpy()[0] # (1, 5) numpy
-        pred_probs = softmax(pred_logits)
-        print("predicted probabilities", [round(100*v, 1) for v in pred_probs])
-        ypred_int = np.argmax(pred_probs) # int. 
-        confidence = 100 * np.amax(pred_probs)
-
-    # Get string label.
-    int_to_lbl = {
-        4 : "Mint (PSA 9)",
-        3 : "Near Mint (PSA 7)",
-        2 : "Excellent (PSA 5)",
-        1 : "Very Good (PSA 3)",
-        0 : "Poor (PSA 1)"
+def render_sidebar() -> dict[str, bool]:
+    st.sidebar.markdown("### Advanced Options")
+    options = {
+        "add_watermark": st.sidebar.checkbox("Add watermark to verify grade", value=False),
+        "display_confidence": st.sidebar.checkbox("Show how confident the model is", value=False),
+        "use_random_card": st.sidebar.checkbox("Use a random example card", value=False),
+        "show_saliency_map": st.sidebar.checkbox("See what the model sees! (beta)", value=False),
     }
-    #int_to_lbl = {
-    #    9 : "Gem Mint (PSA 10)",
-    #    8 : "Mint (PSA 9)",
-    #    7 : "Near Mint-Mint (PSA 8)",
-    #    6 : "Near Mint (PSA 7)",
-    #    5 : "Excellent-Mint (PSA 6)",
-    #    4 : "Excellent (PSA 5)",
-    #    3 : "Very Good-Excellent (PSA 4)",
-    #    2 : "Very Good (PSA 3)",
-    #    1 : "Good (PSA 2)", 
-    #    0 : "Poor (PSA 1)"
-    #}
-
-    # Get confidence as string.
-    #if confidence > 50:
-    #    confidence = "High"
-    #elif confidence < 30:
-    #    confidence = "Low"
-    #else:
-    #    confidence = "Medium"
-
-    ypred_str = int_to_lbl[ypred_int]
-
-    return ypred_str, confidence
-
-#####################
-###Machine Learning##
-#####################
-
-# Preload ML model.
-model = preload_ml_model()
-
-######################
-###Main App Display###
-######################
-
-# Title the app.
-streamlit.title("MintCondition")
-
-hide_upload_text = False # if true, hide upload boxes and relevant text.
-file = None
-
-# Title the "advanced options" section of the sidebar.
-streamlit.sidebar.markdown("### Advanced Options")
-
-# Add a checkbox to add a watermark.
-add_watermark = streamlit.sidebar.checkbox(
-    label = "Add watermark to verify grade",
-    value = False # default
-)
-# Allow the user to upload a file.
-FILE_TYPES = [".png", ".jpg", ".jpeg"]  
-uploader_title = """
-## Use AI to grade the condition of a trading card!
-"""
-streamlit.markdown(uploader_title)
-file = streamlit.file_uploader(label="Option 1: Upload a Picture of the Card")
-
-## Get an image from ebay.
-ebay_md = """
-Option 2: enter an ebay auction URL, e.g. https://ebay.to/32conjA
-"""
-#streamlit.markdown(ebay_md)
-ebay_url = streamlit.text_input(ebay_md)
-
-if ebay_url not in [None, ""]:
-
-    try: 
-
-        # output loading message to user.
-        #streamlit.text("Loading image from ebay...please wait")
-
-        # download it.
-        print("download {}".format(ebay_url))
-        html = requests.get(ebay_url).text
-
-        # get image url.
-        url_pat = re.compile(r"bigImage.src ='\S+s-1300.jpg")
-        url_pat = re.compile(r"bigImage.src\s{0,2}=\s{0,2}'\S+;")
-        mat = re.findall(pattern=url_pat, string=html)[0]
-        print(mat)
-        img_url = mat.split("'")[1]
-
-        # download image.
-        print("download {}".format(img_url))
-        img_bytes = requests.get(img_url).content
-        file = BytesIO(img_bytes)
-
-    except Exception as e:
-        print(e)
-        streamlit.markdown("Sorry! We can't retrieve an image from that URL")
-
-# Checkbox to show confidence.
-display_confidence = streamlit.sidebar.checkbox(
-    label = "Show how confident the model is",
-    value = False # default
-)
-
-# Checkbox to use random sample card.
-use_random_card = streamlit.sidebar.checkbox(
-    label = "Use a random example card",
-    value = False # default
-)
-
-# Add a checkbox to control the saliency map.
-show_saliency_map = streamlit.sidebar.checkbox(
-    label = "See what the model sees! (beta)",
-    value = False, # default.
-)
-
-# Describe how MintCondition can be used to price a card.
-price_md = """
+    st.sidebar.markdown(
+        """
 ### How To Price Your Card
 
-After your card is graded, there are 2 good ways to find a price.
-For a quick 'good-enough' estimate, search
-[historical auction data](https://www.ebay.com/b/Sports-Trading-Cards-Accessories/212/bn_1859819)
-for similar cards. You can also use 
-[paid reference books](https://www.amazon.com/Beckett-Baseball-Card-Price-Guide/dp/1936681331/ref=sr_1_2?keywords=trading+card+guide&qid=1580325809&sr=8-2)
-or [subscription services](https://www.beckett.com/online-price-guide) to find a price. 
+After your card is graded, search historical auction listings for similar cards.
+Paid price guides can also help. This app does not estimate a cash value.
 """
-streamlit.sidebar.markdown(price_md)
-
-## Describe how MintCondition works.
-how_it_works_md = """
+    )
+    st.sidebar.markdown(
+        """
 ### How MintCondition Works
-MintCondition learned to grade cards from pictures of over 20,000 expert (PSA)-graded
-trading cards. It uses AI to achieve roughly twice the accuracy
-of the average human amateur.
-"""
-streamlit.sidebar.markdown(how_it_works_md)
 
-## What if MintCondition is wrong.
-is_it_wrong_md = """
+MintCondition uses a convolutional neural network trained on photos of
+professionally graded trading cards. Treat the result as an automated estimate,
+not a substitute for a professional grading service.
+"""
+    )
+    st.sidebar.markdown(
+        """
 ### Can MintCondition Be Wrong?
-Yes. For the best results, try uploading a high-quality picture of the card in vertical orientation, similar
-to the example cards. With respect to accuracy, MintCondition is twice as accurate as the 
-average human amateur but can still make mistakes, even on high-quality photos. MintCondition
-also cannot tell if a card has been artificially altered to appear in better condition.
+
+Yes. Use a sharp, well-lit photo of a single card in vertical orientation.
+The model can still miss defects, and it cannot tell whether a card was
+altered to look better.
 """
-streamlit.sidebar.markdown(is_it_wrong_md)
+    )
+    st.sidebar.markdown(
+        """
+### Contact
 
-## Contact information.
-streamlit.sidebar.markdown("""
-### Contact 
-The developer [Robert Thorstad](http://www.robertthorstad.com) can be reached at rthorst (at) gmail (dot) com.""")
+The original developer is Robert Thorstad. See the project README for repository
+and setup details.
+"""
+    )
+    return options
 
-# If specified by user, select a random card to use.
-if use_random_card:
 
-    cards_p = "cropped_demo_cards"
-    fnames = os.listdir(cards_p)
-    fname = np.random.choice(fnames)
-    file = os.path.join(cards_p, fname)
+def pick_demo_card() -> Path:
+    filenames = sorted(path.name for path in DEMO_CARDS_DIR.iterdir() if path.is_file())
+    if not filenames:
+        raise FileNotFoundError("No demo cards are available in cropped_demo_cards/")
+    chosen = np.random.choice(filenames)
+    return DEMO_CARDS_DIR / str(chosen)
 
-    print(file) # for testing -- logs behind scenes to shell.
 
-# Display the raw image, or the saliency map plus image, 
-# Depending on the checkbox value.
-if file != None:
+def resolve_input_image(uploaded_file, ebay_url: str, use_random_card: bool):
+    if use_random_card:
+        return pick_demo_card(), "demo"
+    if uploaded_file is not None:
+        return BytesIO(uploaded_file.getvalue()), "file"
+    if ebay_url.strip():
+        return download_listing_image(ebay_url.strip()), "ebay"
+    return None, None
+
+
+def render_prediction(model, image_source, options: dict[str, bool]) -> str:
+    grade_index, grade_label, confidence = predict_image(model, image_source)
+    st.markdown(f"# Grade: {grade_label}")
+
+    display_image = load_rgb_image(image_source)
+    fig, ax = plt.subplots()
+    if options["show_saliency_map"]:
+        image_np, saliency_map = get_saliency_map(model, image_source, grade_index)
+        heatmap = sns.heatmap(saliency_map, alpha=0.8, linewidths=0, cbar=False, ax=ax)
+        heatmap.imshow(image_np)
+        ax.set_title(f"Saliency map for {grade_label}")
+    else:
+        ax.imshow(display_image)
+        ax.set_title(f"Grade: {grade_label}")
+    ax.axis("off")
+
+    if options["add_watermark"]:
+        ax.annotate(
+            xy=(0, 0.5),
+            text=f"{grade_label}\nVerified by MintCondition",
+            alpha=0.5,
+            color="white",
+            size=16,
+            xycoords="axes fraction",
+        )
+
+    if options["display_confidence"]:
+        st.markdown(f"# Confidence: {confidence:.1f}%")
+        st.markdown("Low confidence? Try uploading a different image.")
+
+    st.pyplot(fig)
+    plt.close(fig)
+    return grade_label
+
+
+def main() -> None:
+    st.set_page_config(page_title="MintCondition", layout="centered")
+    st.title("MintCondition")
+    st.markdown("## Use AI to grade the condition of a trading card")
+    st.caption("Upload a photo, paste an eBay listing URL, or try a demo card.")
+
+    options = render_sidebar()
 
     try:
+        model = get_model()
+    except ModelNotFoundError as exc:
+        st.error(
+            "The grading model file is not in this checkout. "
+            "Add the trained weights and reload the app."
+        )
+        st.code(str(exc))
+        st.stop()
+    except Exception:
+        st.error(
+            "The grading model could not be loaded. "
+            "Confirm the checkpoint is a trusted local file and reload the app."
+        )
+        st.stop()
 
-        #raise Exception("test exception!")
+    uploaded_file = st.file_uploader(
+        "Option 1: Upload a picture of the card",
+        type=FILE_TYPES,
+        help="JPG or PNG photos of a single card work best.",
+    )
+    ebay_url = st.text_input(
+        "Option 2: eBay auction URL",
+        placeholder="https://www.ebay.com/itm/...",
+        help="Only eBay listing URLs are fetched.",
+    )
 
-        # Predict label and get confidence.
-        ypred, confidence = predict(model, file)
+    conn = get_log_connection()
+    try:
+        image_source, upload_format = resolve_input_image(
+            uploaded_file, ebay_url, options["use_random_card"]
+        )
+    except (UnsafeURLError, ValueError) as exc:
+        st.error("Sorry, that listing URL could not be used.")
+        st.caption(str(exc))
+        return
+    except Exception:
+        st.error("Sorry, we can't retrieve an image from that URL.")
+        return
 
-        # Show prediction.
-        pred_md = "# Grade: {}".format(ypred)
-        streamlit.markdown(pred_md)
+    if image_source is None:
+        st.info("Upload a card photo, paste an eBay URL, or enable a random example card.")
+        return
 
-        # Get image and saliency map.
-        img_PIL = Image.open(file).resize((255, 255), Image.ANTIALIAS)
-        img_np = np.array(img_PIL)
-        _, saliency_map_np = get_saliency_map(model=model, 
-                                     img_p=file, ypred=0)
-
-        # Initiailize new plot, close old plots.
-        plt.close("all")
-
-        # saliency map.
-        if show_saliency_map:
-    
-            heatmap = sns.heatmap(saliency_map_np, alpha=0.8, linewidths=0,
-                  cbar=False)
-            heatmap.imshow(img_np, cmap="RdBu")
-
-        # no saliency map.
-        else:
-
-            plt.imshow(img_np)
-
-        # shared across all plots.
-        plt.axis("off")
-
-        # optional watermark.
-        if add_watermark:
-
-            watermark_s = "{}\nVerified by MintCondition".format(ypred)
-            watermark_s = watermark_s.rjust(50, " ")
-            ax = plt.gca()
-            ax.annotate(
-                xy=(0, 0.5), s=watermark_s,
-                alpha = 0.5, color="white", size=20,
-                xycoords = "axes fraction"
-            )
-
-        # Show confidence.
-        if display_confidence:
-            md = "# Confidence: {:.1f}%".format(confidence)
-            md += "\n\n(low confidence? try uploading a different image)"
-            streamlit.markdown(md)
-
-        # Title with grade.
-        plt.title("Grade : {}".format(ypred))
-
-        # show image.
-        streamlit.pyplot()
-
-	# log event.
-        time_utc = time.time()
-        if ebay_url in ["", None]:
-            upload_fmt = "file"
-        else:
-            upload_fmt = "ebay"
-        
-        sql = "insert into event (time_utc, upload_format, ebay_url, grade_assigned) values ({}, '{}', '{}', '{}');".format(time_utc, upload_fmt, ebay_url, ypred)
-        print(sql)
-        cursor.execute(sql)
-        conn.commit() 
-
-    except Exception as e:
-        print(e) # for logging.
-        error_md = """
-        There was an error processing the picture. Please try again with 
-        a different picture. This can happen if the image uses a non-standard
-        file format (.JPG is preferred) or sometimes if the image is grayscale
-        (try a full-color image).
-        """
-        streamlit.markdown(e)
-
-	# Log error.
-        time_utc = time.time()
-        stack_trace = str(e)
-        sql = "insert into error (time_utc, stack_trace) values ({}, '{}');".format(time_utc, stack_trace)
-        print(sql)
-        cursor.execute(sql)
-        conn.commit()
+    try:
+        grade_label = render_prediction(model, image_source, options)
+        log_event(
+            conn,
+            time_utc=time.time(),
+            upload_format=upload_format or "file",
+            ebay_url=ebay_url.strip() or None,
+            grade_assigned=grade_label,
+        )
+    except Exception as exc:
+        st.error(
+            "There was an error processing the picture. Try a different photo. "
+            "JPG or PNG images of a single card in color work best."
+        )
+        log_error(conn, time_utc=time.time(), stack_trace=str(exc))
 
 
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+# Optional extras for historical training / data-collection scripts.
+-r requirements.txt
+boto3>=1.34
+ebaysdk>=2.1.5
+flashtorch>=0.1.3
